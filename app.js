@@ -108,17 +108,21 @@ function caricaNovita() {
 const INGR = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.200 2.200M16.200 16.200l2.200 2.200M18.400 5.600l-2.200 2.200M7.800 16.200l-2.200 2.200"/></svg>';
 const TELE = ['#7a3b2e', '#2f5d62', '#59462f', '#7b6a2f', '#4a3d5c', '#37593f', '#8a5a2b', '#33476b'];
 const tela = s => TELE[[...s].reduce((t, c) => (t * 31 + c.charCodeAt(0)) >>> 0, 7) % TELE.length];
+const isbn13 = s => { if (s.length !== 10) return s; const b = '978' + s.slice(0, 9); return b + (10 - [...b].reduce((t, c, i) => t + c * (i % 2 ? 3 : 1), 0) % 10) % 10; };
 function indirizzi(l) {
   const u = [];
   if (l.foto) u.push(l.foto);
   if (l.id[0] === 'g' && l.cop) { const b = `https://books.google.com/books/content?id=${encodeURIComponent(l.id.slice(1))}&printsec=frontcover&img=1&zoom=1`; u.push(b + '&fife=w400', b); }
   if (l.id[0] === 'o' && l.cop) u.push(`https://covers.openlibrary.org/b/id/${+l.cop}-L.jpg`);
-  if (l.isbn) u.push(`https://covers.openlibrary.org/b/isbn/${encodeURIComponent(l.isbn)}-L.jpg?default=false`);
+  if (l.isbn) u.push(`https://covers.openlibrary.org/b/isbn/${encodeURIComponent(l.isbn)}-L.jpg?default=false`, `https://www.ibs.it/images/${isbn13(l.isbn)}_0_536_0_75.jpg`);
   return u;
 }
 const autori = l => l.autori.join(', ') || 'Autore sconosciuto';
 const cop = l => { const [a, ...altri] = indirizzi(l); return `<span class="cop" style="--tela:${tela(l.titolo)}"><span>${esc(l.titolo)}<small>${esc(l.autori[0] || '')}</small></span>${a ? `<img src="${esc(a)}" data-altri="${esc(altri.join(' '))}" alt="" loading="lazy">` : ''}</span>`; };
-document.addEventListener('error', ev => { const i = ev.target; if (!i.matches?.('.cop img')) return; const [a, ...altri] = i.dataset.altri.split(' ').filter(Boolean); if (a) { i.dataset.altri = altri.join(' '); i.src = a; } else i.remove(); }, true);
+const prossimaCop = i => { const [a, ...altri] = i.dataset.altri.split(' ').filter(Boolean); if (a) { i.dataset.altri = altri.join(' '); i.src = a; } else i.remove(); };
+document.addEventListener('error', ev => { if (ev.target.matches?.('.cop img')) prossimaCop(ev.target); }, true);
+// quando IBS non ha la copertina manda un segnaposto quadrato
+document.addEventListener('load', ev => { const i = ev.target; if (i.matches?.('.cop img') && i.src.startsWith('https://www.ibs.it/') && i.naturalWidth === i.naturalHeight) prossimaCop(i); }, true);
 const testa = (h, n = '') => `<header class="testa"><div><h1>${h}</h1>${n ? `<p class="tenue">${n}</p>` : ''}</div><a class="ico imp ${erroreSync ? 'male' : ''}" href="#impostazioni" aria-label="Impostazioni">${INGR}</a></header>`;
 const vuoto = (t, extra = '') => `<div class="vuoto"><p>${t}</p>${extra}</div>`;
 const seg = (az, voci, scelta) => `<div class="seg">${voci.map(([v, n]) => `<button data-az="${az}" data-v="${v}" aria-pressed="${v === scelta}">${n}</button>`).join('')}</div>`;
@@ -220,7 +224,7 @@ async function schedaLibro(id) {
       (fatte.length ? `<h2>Le tue letture</h2>${fatte.map(x => `<div class="foglio campi" style="margin-bottom:10px">${data(x, 'inizio', 'Iniziato il')}${data(x, 'fine', 'Finito il')}<button data-az="togli" data-k="${esc(x.k)}">Elimina</button></div>`).join('')}` : '') +
       (trama ? `<h2>Trama</h2><p class="trama">${esc(testoPuro(trama))}</p>` : '') +
       (ed.length > 1 && !mie.length ? `<h2>Edizioni<span>scegli la tua</span></h2><div class="ediz">${ed.map(x => `<a href="${link(x)}" data-ed ${x.id === id ? 'aria-current="true"' : ''}>${cop(x)}${esc([x.editore, x.data.slice(0, 4), x.lingua && x.lingua !== 'it' ? x.lingua : ''].filter(Boolean).join(', ') || 'Edizione')}</a>`).join('')}</div>` : '') +
-      (mie.length ? `<h2>Dati del libro</h2><div class="campi"><label>Pagine totali<input type="number" inputmode="numeric" min="1" id="totPag" value="${l.pagine || ''}"></label><label class="bott file">${l.foto ? 'Cambia copertina' : 'Carica una copertina'}<input type="file" id="foto" accept="image/*"></label>${l.foto ? '<button data-az="viaFoto">Togli la tua foto</button>' : ''}</div>` : '');
+      (mie.length ? `<h2>Dati del libro</h2><div class="campi"><label>Pagine totali<input type="number" inputmode="numeric" min="1" id="totPag" value="${l.pagine || ''}"></label><label>ISBN<input id="isbn" inputmode="numeric" autocomplete="off" value="${esc(l.isbn)}" placeholder="Sul retro del libro" style="width:190px"></label><label class="bott file">${l.foto ? 'Cambia copertina' : 'Carica una copertina'}<input type="file" id="foto" accept="image/*"></label>${l.foto ? '<button data-az="viaFoto">Togli la tua foto</button>' : ''}</div>` : '');
   };
 }
 
@@ -277,6 +281,11 @@ async function riduci(file) {
 document.addEventListener('change', async ev => {
   const t = ev.target;
   if (t.id === 'foto') { if (!t.files[0]) return; const id = aperto.id; try { const foto = await riduci(t.files[0]); mettiLibro({ ...dati.libri[id], foto }); salva(); ridisegna(); avvisa('Copertina salvata'); } catch { avvisa('Non riesco a leggere questa immagine'); } return; }
+  if (t.id === 'isbn') {
+    const n = t.value.replace(/[\s-]/g, '').toUpperCase();
+    if (n && !/^(97[89]\d{10}|\d{9}[\dX])$/.test(n)) return avvisa('L’ISBN ha 10 o 13 cifre: ricontrollalo');
+    mettiLibro({ ...dati.libri[aperto.id], isbn: n }); salva(); ridisegna(); avvisa('ISBN salvato'); return;
+  }
   if (t.id === 'totPag') { mettiLibro({ ...dati.libri[aperto.id], pagine: Math.max(0, Math.floor(+t.value) || 0) }); salva(); ridisegna(); return; }
   if (t.id === 'pag') { const p = Math.max(0, Math.floor(+t.value) || 0), l = dati.letture[t.dataset.k]; mettiLettura(t.dataset.k, { ...l, pag: aperto.pagine ? Math.min(p, aperto.pagine) : p }); salva(); ridisegna(); avvisa('Pagina salvata'); return; }
   if (t.type !== 'date') return;
